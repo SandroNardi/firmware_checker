@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "meraki-firmware-control-center"
+version = "1.0.0"
+description = "Local dashboard for Meraki firmware status, upgrades and lifecycle across organizations. Vibe coded: for testing and demo use only, not for production, no liability."
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Sandro Nardi" }]
+# Built and tested against the 4.x SDK (APIError.status, total_pages, perPage on org-wide calls).
+dependencies = ["meraki>=4.7,<5"]
+
+[tool.setuptools]
+packages = ["app"]
+py-modules = ["server"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

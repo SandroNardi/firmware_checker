@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Firmware Control Center</title>
+  <link rel="icon" href="/static/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <img class="mark" src="/static/favicon.png" alt="">
+    <div>
+      <h1>Firmware Control Center</h1>
+      <div class="sub">Meraki firmware status, upgrades and lifecycle across organizations</div>
+    </div>
+    <div class="pills">
+      <span class="pill" id="pillKey">No key</span>
+      <span class="pill" id="pillMode">Read only</span>
+      <span class="pill" id="pillCache">Cache 10 min</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card hidden" id="keyCard">
+      <h2>Dashboard API key</h2>
+      <p class="caption" id="keyHint">MERAKI_API is not set. Paste a key to use it for this session. It stays in server memory only and is dropped when the server stops.</p>
+      <form class="row" id="keyForm">
+        <label class="field grow">
+          <span>API key</span>
+          <input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="40 hexadecimal characters">
+        </label>
+        <button type="submit" class="primary" id="useKey">Use key</button>
+      </form>
+      <div class="progress-error" id="keyError"></div>
+    </section>
+
+    <section class="card hidden" id="orgCard">
+      <div class="card-head">
+        <h2>Organizations</h2>
+        <span class="muted" id="orgCount"></span>
+        <div class="tools">
+          <input type="search" id="orgSearch" placeholder="Search organizations" aria-label="Search organizations">
+          <button class="small" id="selectAll" type="button">Select shown</button>
+          <button class="small" id="selectNone" type="button">Clear</button>
+          <button class="small ghost hidden" id="forgetKey" type="button">Forget pasted key</button>
+        </div>
+      </div>
+      <div class="org-list" id="orgList"></div>
+      <div class="row mt">
+        <button class="primary" id="loadBtn" type="button">Load selected</button>
+        <button id="reloadBtn" type="button" title="Drop cached data for the selected organizations and fetch it again">Clear cache and reload</button>
+        <button class="ghost" id="clearCacheBtn" type="button">Clear all cache</button>
+        <button class="hidden" id="loadEmptyBtn" type="button">Load firmware for empty networks</button>
+      </div>
+      <label class="toggle mt"><input type="checkbox" id="skipEmptyOnLoad" checked> Skip empty networks when loading firmware (faster). You can load them later.</label>
+    </section>
+
+    <section class="card hidden" id="progressCard">
+      <div class="progress-line" id="progressLine">Starting</div>
+      <div class="bar indeterminate" id="progressBar"><div id="progressFill"></div></div>
+    </section>
+
+    <div id="dashboard" class="hidden">
+      <section class="card" id="filterCard">
+        <div class="card-head">
+          <h2>Filters</h2>
+          <span class="muted" id="filterSummary"></span>
+          <div class="tools">
+            <button class="small" id="resetFilters" type="button">Reset filters</button>
+          </div>
+        </div>
+        <div class="filters-grid" id="filters"></div>
+        <div class="toggles">
+          <label class="toggle"><input type="checkbox" id="excludeEmptyNetworks"> Ignore networks with no devices</label>
+          <label class="field admin-field">
+            <span>View as admin</span>
+            <select id="adminView"><option value="">Everyone (full view)</option></select>
+          </label>
+        </div>
+        <div class="banner hidden" id="adminBanner"></div>
+        <div class="banner warn hidden" id="partialBanner"></div>
+        <div class="chips" id="chips"></div>
+      </section>
+
+      <section class="kpis" id="kpis"></section>
+
+      <nav class="tabs" id="tabs">
+        <button type="button" data-tab="overview" class="active">Overview</button>
+        <button type="button" data-tab="inventory">Inventory<span class="count" id="countInventory"></span></button>
+        <button type="button" data-tab="firmware">Firmware by network<span class="count" id="countFirmware"></span></button>
+        <button type="button" data-tab="upgrades">Upgrades<span class="count" id="countUpgrades"></span></button>
+        <button type="button" data-tab="compliance">Not on configured version<span class="count" id="countCompliance"></span></button>
+        <button type="button" data-tab="eox">End of life<span class="count" id="countEox"></span></button>
+      </nav>
+
+      <section id="tab-overview" class="tab"><div class="overview-topics" id="charts"></div></section>
+
+      <section id="tab-inventory" class="tab hidden">
+        <div class="card">
+          <div class="card-head">
+            <h2>Installed base</h2>
+            <span class="caption flush">Organization, then network, then device. Click a network to expand it and a device for its details.</span>
+            <div class="tools">
+              <label class="toggle"><input type="checkbox" id="flatView"> Flat table</label>
+              <button class="small" id="expandAll" type="button">Expand all</button>
+              <button class="small" id="collapseAll" type="button">Collapse all</button>
+              <button class="small" id="exportInventory" type="button">Export CSV</button>
+            </div>
+          </div>
+          <div id="inventory"></div>
+        </div>
+      </section>
+
+      <section id="tab-firmware" class="tab hidden">
+        <div class="card">
+          <div class="card-head">
+            <h2>Firmware by network and product</h2>
+            <div class="tools"><button class="small" id="exportFirmware" type="button">Export CSV</button></div>
+          </div>
+          <p class="caption">The version each network is configured to run, the newest stable version offered, and any upgrade that is scheduled. Click a row for every available version and its release type.</p>
+          <div id="firmwareTable"></div>
+        </div>
+      </section>
+
+      <section id="tab-upgrades" class="tab hidden">
+        <div class="card">
+          <div class="card-head">
+            <h2>Scheduled upgrades</h2>
+            <span class="muted" id="writeHint"></span>
+            <div class="tools"><button class="small" id="exportScheduled" type="button">Export CSV</button></div>
+          </div>
+          <p class="caption">Network upgrades with a scheduled time. "Scheduled by" is the change log entry that scheduled this exact firmware on the network. "Rescheduled by" is anyone who later moved its date or time on the network's General page.</p>
+          <div id="scheduledTable"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Staged upgrades</h2>
+            <div class="tools"><button class="small" id="exportStaged" type="button">Export CSV</button></div>
+          </div>
+          <p class="caption">Staged switch and wireless upgrades, stage by stage.</p>
+          <div id="stagedTable"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Recent upgrades (last 90 days)</h2>
+            <div class="tools"><button class="small" id="exportRecent" type="button">Export CSV</button></div>
+          </div>
+          <p class="caption">Completed, canceled and in-progress upgrades with per-device outcomes where Dashboard reports them.</p>
+          <div id="recentTable"></div>
+        </div>
+      </section>
+
+      <section id="tab-compliance" class="tab hidden">
+        <div class="charts" id="complianceCharts"></div>
+        <div class="card mt">
+          <div class="card-head">
+            <h2>Devices not running the configured version</h2>
+            <div class="tools"><button class="small" id="exportCompliance" type="button">Export CSV</button></div>
+          </div>
+          <p class="caption">Devices with Configuration source Cloud whose firmware field is not a version identifier. The cause comes from the exact firmware field message, the device's upgrade history, any pending upgrade, and its current status. Unknown means none of these explains the mismatch.</p>
+          <div id="complianceTable"></div>
+        </div>
+      </section>
+
+      <section id="tab-eox" class="tab hidden">
+        <div class="charts" id="eoxCharts"></div>
+        <div class="card mt">
+          <div class="card-head">
+            <h2>Lifecycle by model</h2>
+            <div class="tools"><button class="small" id="exportEox" type="button">Export CSV</button></div>
+          </div>
+          <p class="caption">End-of-sale and end-of-support dates from the organization inventory. Click a model to filter the inventory to it.</p>
+          <div id="eoxTable"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <aside class="drawer hidden" id="drawer" aria-live="polite">
+    <header>
+      <h2 id="drawerTitle">Details</h2>
+      <button type="button" id="drawerClose">Close</button>
+    </header>
+    <div class="body" id="drawerBody"></div>
+  </aside>
+
+  <dialog id="cancelDialog">
+    <h2>Cancel firmware upgrade</h2>
+    <p id="cancelSummary"></p>
+    <label class="field">
+      <span>Type the network name to confirm: <b id="cancelName" class="mono"></b></span>
+      <input type="text" id="cancelConfirm" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="result" id="cancelResult"></div>
+    <div class="actions">
+      <button type="button" id="cancelClose">Close</button>
+      <button type="button" class="danger" id="cancelGo" disabled>Cancel upgrade</button>
+    </div>
+  </dialog>
+
+  <div class="notice">Runs locally on 127.0.0.1. "View as admin" filters what this page shows. It does not restrict access.</div>
+  <script src="/static/rules.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
