@@ -183,6 +183,53 @@ Start with `--allow-writes` and a full-access key. Each Cancel button then:
 
 A scheduled upgrade is canceled by setting the next upgrade's target back to the current version. A staged upgrade is canceled by rolling back its pending stages. These methods are inferred from the API behavior rather than documented as "cancel", so **verify them on a lab network first**.
 
+## Dashboard API calls
+
+The app talks only to the Meraki Dashboard API (`https://api.meraki.com/api/v1`), through the official `meraki` Python SDK 4.7. Calls are made one at a time. List calls use `total_pages="all"`, so every page is read. The SDK retries up to 5 times and waits when it is rate limited (429). Results are cached for 10 minutes per organization. The requests carry the caller tag `FirmwareControlCenter/1.0 SandroNardi`. The app calls no other endpoints and sends nothing to any other service.
+
+### Read calls (all `GET`)
+
+Run for every organization you load:
+
+| SDK method | Endpoint | Parameters | Purpose |
+|------------|----------|------------|---------|
+| `getOrganizations` | `/organizations` | | Lists the organizations the key can see (id, name, API enabled, region) for the **Organizations** card, and resolves the ones you tick when you load. Cached once for all organizations. |
+| `getOrganizationNetworks` | `/organizations/{organizationId}/networks` | | Network names, tags, time zone and product types. Decides which networks get the per-network firmware reads. **Required:** the load fails without it. |
+| `getOrganizationDevices` | `/organizations/{organizationId}/devices` | `perPage=1000` | The device inventory: model, serial, MAC, IP, network, tags, product type, the raw `firmware` field and the `device mode` detail (Configuration source). **Required:** the load fails without it. |
+| `getOrganizationDevicesAvailabilities` | `/organizations/{organizationId}/devices/availabilities` | `perPage=1000` | Device status: online, alerting, offline or dormant. Also reused for uptime. |
+| `getOrganizationInventoryDevices` | `/organizations/{organizationId}/inventory/devices` | `perPage=1000`, `usedState=used` | Claim date and the end-of-sale and end-of-support dates (Lifecycle). |
+| `getOrganizationFirmwareUpgrades` | `/organizations/{organizationId}/firmware/upgrades` | `perPage=1000` | Upgrade history: the **Recent upgrades** table (90 days) and its start and from/to versions. |
+| `getOrganizationFirmwareUpgradesByDevice` | `/organizations/{organizationId}/firmware/upgrades/byDevice` | `perPage=1000` | Per-device upgrade outcomes (failed, skipped, completed). Used for the failed-upgrade and skipped-upgrade causes, device upgrade history and the device outcomes column. |
+| `getOrganizationAdmins` | `/organizations/{organizationId}/admins` | | Administrators and the networks each can access, for **View as admin**. |
+| `getOrganizationConfigurationChanges` | `/organizations/{organizationId}/configurationChanges` | `t0` = 180 days ago, `perPage=5000` | The change log, used for **Scheduled by** and **Rescheduled by** (see [Who scheduled an upgrade](#who-scheduled-an-upgrade)). The whole window is read, and the app keeps only entries whose page or label contains "firmware". |
+
+Run once per network (see the counts below):
+
+| SDK method | Endpoint | Purpose |
+|------------|----------|---------|
+| `getNetworkFirmwareUpgrades` | `/networks/{networkId}/firmwareUpgrades` | The network's firmware catalog per product: current (configured) version, available versions and release types, the next scheduled upgrade, the last upgrade. This is where the configured version, release type and **Scheduled upgrades** come from. Skipped for networks that only have Systems Manager. |
+| `getNetworkFirmwareUpgradesStagedEvents` | `/networks/{networkId}/firmwareUpgrades/staged/events` | Staged upgrades and their stages. Only for networks with a switch or wireless product. A 400 or 404 answer means nothing is staged; any other error is reported as missing data (see [Partial data](#partial-data)). |
+
+On demand:
+
+| SDK method | Endpoint | Parameters | Purpose |
+|------------|----------|------------|---------|
+| `getOrganizationDevicesAvailabilitiesChangeHistory` | `/organizations/{organizationId}/devices/availabilities/changeHistory` | `timespan` = 31 days minus 5 minutes, `perPage=1000` | **Online since** and **Availability % (31 days)**. Called only when you click **Load uptime for this organization**. It also reuses the availabilities above. |
+
+How many calls a load makes: `getOrganizations` once, then per organization 8 organization-wide reads (networks, devices, availabilities, inventory, upgrade history, per-device upgrades, admins, change log), plus one firmware read for each network with a firmware product and one staged read for each network with a switch or wireless product. With **Skip empty networks when loading firmware** on (the default), networks with no devices get no firmware or staged read until you click **Load firmware for empty networks**. The optional organization-wide reads can fail without stopping the load (for example, no license or a read-only scope); the page lists them under **Data not available**.
+
+### Write calls (only with `--allow-writes`)
+
+Without `--allow-writes` the app never sends a `PUT`, `POST` or `DELETE`. With it, each **Cancel** button makes the calls below. The two writes (PUT and POST) happen only after you type the exact network name; the reads happen when you click Cancel, again on confirm, and once more afterwards to verify.
+
+| SDK method | Endpoint | Purpose |
+|------------|----------|---------|
+| `getNetwork` (read) | `/networks/{networkId}` | Step 1, when you click Cancel: confirms the network belongs to the organization and reads its name for the confirmation. |
+| `getNetworkFirmwareUpgrades` or `getNetworkFirmwareUpgradesStagedEvents` (read) | as above | Confirms the upgrade is still pending, and afterwards verifies it is gone. |
+| `updateNetworkFirmwareUpgrades` (`PUT`) | `/networks/{networkId}/firmwareUpgrades` | Cancels a **scheduled** upgrade by setting that product's next-upgrade target back to the current version id. |
+| `rollbacksNetworkFirmwareUpgradesStagedEvents` (`POST`) | `/networks/{networkId}/firmwareUpgrades/staged/events/rollbacks` | Cancels the pending stages of a **staged** upgrade, with the reason category "other" and the comment "Pending stages canceled from Firmware Control Center". Stages already started or completed are kept. |
+
+Each write is recorded as an `AUDIT` line in the log. See [Canceling upgrades](#canceling-upgrades-optional).
 ## Logging
 
 The log file is `application.log` in the folder you launch from, at INFO level (`--debug` for more). Any 40-character hexadecimal string, such as an API key, is replaced before a line is written to the file or terminal. The file is gitignored.
